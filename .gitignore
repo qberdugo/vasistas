@@ -1,0 +1,7 @@
+build/
+*.jar
+*.jnlp
+*.dmg
+*.iso
+*.img
+.DS_Store
