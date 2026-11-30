@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -79,7 +80,9 @@ final class ScreenText {
 
     static String recognize(BufferedImage screen) throws IOException, InterruptedException {
         BufferedImage image = prepare(screen);
-        File png = File.createTempFile("screen-", ".png");
+        // Only this user can open the folder: the screen may show secrets.
+        File dir = Files.createTempDirectory("screen-text-").toFile();
+        File png = new File(dir, "screen.png");
         try {
             ImageIO.write(image, "png", png);
             if (Settings.MAC) {
@@ -88,6 +91,7 @@ final class ScreenText {
             return tesseract(png);
         } finally {
             png.delete();
+            dir.delete();
         }
     }
 
@@ -240,7 +244,7 @@ final class ScreenText {
     }
 
     private static List<Line> vision(File png) throws IOException, InterruptedException {
-        File script = File.createTempFile("screen-text-", ".js");
+        File script = new File(png.getParentFile(), "read.js");
         try {
             OutputStream out = new FileOutputStream(script);
             try {
@@ -248,7 +252,8 @@ final class ScreenText {
             } finally {
                 out.close();
             }
-            String output = run("osascript", "-l", "JavaScript", script.getAbsolutePath(), png.getAbsolutePath());
+            String output = run(png.getParentFile(), "/usr/bin/osascript", "-l", "JavaScript",
+                    script.getAbsolutePath(), png.getAbsolutePath());
             List<Line> lines = new ArrayList<Line>();
             for (String entry : output.split("\n")) {
                 String[] parts = entry.split("\t", 5);
@@ -269,7 +274,7 @@ final class ScreenText {
 
     private static String tesseract(File png) throws IOException, InterruptedException {
         try {
-            return run("tesseract", png.getAbsolutePath(), "stdout", "--psm", "6");
+            return run(png.getParentFile(), "tesseract", png.getAbsolutePath(), "stdout", "--psm", "6");
         } catch (IOException e) {
             if (e.getMessage() != null && e.getMessage().contains("Cannot run program")) {
                 throw new IOException("Reading screen text needs Tesseract OCR: install the tesseract package.");
@@ -278,8 +283,8 @@ final class ScreenText {
         }
     }
 
-    private static String run(String... command) throws IOException, InterruptedException {
-        File errors = File.createTempFile("screen-text-", ".log");
+    private static String run(File dir, String... command) throws IOException, InterruptedException {
+        File errors = new File(dir, "errors.log");
         try {
             Process process = new ProcessBuilder(command).redirectError(errors).start();
             process.getOutputStream().close();

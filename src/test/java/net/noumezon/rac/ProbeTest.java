@@ -5,7 +5,9 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class ProbeTest {
     private ProbeTest() {}
@@ -53,6 +55,36 @@ final class ProbeTest {
             card.stop();
             IO.deleteRecursively(cache);
         }
+    }
+
+    static void testMasksWhatSecretElementsHold() {
+        Check.equal("<root><user_pwd>****</user_pwd><name>bob</name></root>",
+                Probe.maskSecretElements("<root><user_pwd>s3cret</user_pwd><name>bob</name></root>"));
+        Check.equal("<Passwords>****</Passwords> <token>open",
+                Probe.maskSecretElements("<Passwords><item>a</item>\n<item>b</item></PASSWORDS> <token>open"));
+    }
+
+    static void testMasksLikeTheEquivalentRegex() {
+        Pattern regex = Pattern.compile(
+                "(?is)<([A-Za-z0-9_]*(?:pass|pwd|secret|key|community|token)[A-Za-z0-9_]*)>(.*?)</\\1>");
+        for (String xml : Arrays.asList("<pwd>a<pwd>b</pwd>c</pwd>", "<snmpCommunity>public</snmpcommunity>",
+                "<key>x</keys></key>", "<a><pass>1</pass><pass>2</pass></a>", "</pass>x<pass>",
+                "<pwd><key>k</key></pwd>", "<<pwd>>x</pwd>>", "<pwd>x</ pwd></pwd>", "<keyboard>us</keyboard>")) {
+            Check.equal(regex.matcher(xml).replaceAll("<$1>****</$1>"), Probe.maskSecretElements(xml));
+        }
+    }
+
+    static void testMasksAHostileResponseQuickly() {
+        StringBuilder openings = new StringBuilder("<pwd>");
+        StringBuilder name = new StringBuilder("<pwd");
+        for (int i = 0; i < 200000; i++) {
+            openings.append("<key>a");
+            name.append("key");
+        }
+        long start = System.nanoTime();
+        Check.equal(openings.toString(), Probe.maskSecretElements(openings.toString()));
+        Check.equal(name.toString(), Probe.maskSecretElements(name.toString()));
+        Check.isTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5), "masking took too long");
     }
 
     static void testFindsTheForwardPage() {

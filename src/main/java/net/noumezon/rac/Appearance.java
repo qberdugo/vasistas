@@ -74,7 +74,7 @@ final class Appearance {
             return false;
         }
         try {
-            Process process = new ProcessBuilder("defaults", "read", "-g", "AppleInterfaceStyle")
+            Process process = new ProcessBuilder("/usr/bin/defaults", "read", "-g", "AppleInterfaceStyle")
                     .redirectErrorStream(true).start();
             InputStream out = process.getInputStream();
             byte[] answer = IO.readAll(out, 64);

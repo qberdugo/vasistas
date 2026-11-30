@@ -10,10 +10,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -33,8 +37,8 @@ final class Probe {
     static final Pattern FIELD = Pattern.compile(
             "(?:Field|Checkbox|Radio)Mapping\\s*\\(\\s*(['\"])([^'\"]*)\\1\\s*(?:,\\s*(['\"])([^'\"]*)\\3)?");
     static final Pattern GET_LIST = Pattern.compile("data\\?get=([A-Za-z0-9_,\\[\\]]+)");
-    private static final Pattern SENSITIVE_ELEMENT = Pattern.compile(
-            "(?is)<([A-Za-z0-9_]*(?:pass|pwd|secret|key|community|token)[A-Za-z0-9_]*)>(.*?)</\\1>");
+    private static final Pattern TAG = Pattern.compile("<(/?)([A-Za-z0-9_]+)>");
+    private static final Pattern SECRET_NAME = Pattern.compile("(?i)pass|pwd|secret|key|community|token");
     private static final Pattern TOKEN = Pattern.compile("[0-9A-Fa-f]{16,}");
     private static final String[] START = {"index.html", "globalnav.html", "header.html", "vkvm.html"};
     private static final int MAX_FILES = 150;
@@ -126,7 +130,7 @@ final class Probe {
             summary.add("  " + page + " fields: the session ended");
             return;
         }
-        String xml = SENSITIVE_ELEMENT.matcher(response.text()).replaceAll("<$1>****</$1>");
+        String xml = maskSecretElements(response.text());
         Files.write(new File(dataDir, fileName(page) + ".xml").toPath(), mask(redactor, xml).getBytes(UTF8));
         summary.add("  " + page + " fields (HTTP " + response.status + "): " + fields);
     }
@@ -164,6 +168,46 @@ final class Probe {
         s = s.replaceFirst("^https?://[^/]+", "");
         Matcher m = LINK.matcher(s);
         return m.matches() ? m.group(1) : null;
+    }
+
+    /**
+     * Replaces what each element named like a secret holds, nested elements
+     * included, with {@code ****}. Closing tags match without regard to case.
+     * Runs in about linear time, since the text comes from the network.
+     */
+    static String maskSecretElements(String xml) {
+        List<MatchResult> secrets = new ArrayList<MatchResult>();
+        Map<String, TreeSet<Integer>> closings = new HashMap<String, TreeSet<Integer>>();
+        Matcher tag = TAG.matcher(xml);
+        while (tag.find()) {
+            String name = tag.group(2);
+            if (!tag.group(1).isEmpty()) {
+                String key = name.toLowerCase(Locale.ROOT);
+                TreeSet<Integer> starts = closings.get(key);
+                if (starts == null) {
+                    starts = new TreeSet<Integer>();
+                    closings.put(key, starts);
+                }
+                starts.add(tag.start());
+            } else if (SECRET_NAME.matcher(name).find()) {
+                secrets.add(tag.toMatchResult());
+            }
+        }
+        StringBuilder masked = new StringBuilder();
+        int from = 0;
+        for (MatchResult open : secrets) {
+            if (open.start() < from) {
+                continue;
+            }
+            String name = open.group(2);
+            TreeSet<Integer> starts = closings.get(name.toLowerCase(Locale.ROOT));
+            Integer close = starts == null ? null : starts.ceiling(open.end());
+            if (close != null) {
+                masked.append(xml, from, open.end()).append("****</").append(name).append('>');
+                from = close + name.length() + 3;
+            }
+        }
+        return masked.append(xml, from, xml.length()).toString();
     }
 
     private static String fileName(String name) {
